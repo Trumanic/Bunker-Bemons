@@ -200,11 +200,29 @@ export default {
                     </div>
                 </div>
                 <div class="player-container" ref="playerContainer">
-                    <button type="button" class="mobile-back-btn type-label-md" @click="mobileView = 'list'">
-                    <ModeSwitch class="mobile-mode-switch" :mode="mode" @change="setMode" />
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                        <span>Back to Leaderboard</span>
-                    </button>
+                    <ModeSwitch
+    class="mobile-mode-switch"
+    :mode="mode"
+    @change="setMode"
+/>
+
+<button
+    type="button"
+    class="mobile-back-btn type-label-md"
+    @click="mobileView = 'list'"
+>
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+            d="M15 6l-6 6 6 6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+        />
+    </svg>
+    <span>Back to Leaderboard</span>
+</button>
                     <div class="player" v-if="view === 'countries' && countryEntry">
                         <div class="profile-header-card">
                             <div class="profile-identity">

@@ -83,6 +83,8 @@ LIST_FILE = DATA_DIR / "_list.json"
 CREATED_FILE = DATA_DIR / "_created.json"
 PLAYERS_FILE = DATA_DIR / "players.json"
 LEGACY_FILE = DATA_DIR / "_legacy.json"
+CHANGELOG_FILE = DATA_DIR / "_changelog.json"
+CREATED_CHANGELOG_FILE = DATA_DIR / "_created_changelog.json"
 PACKS_FILE = DATA_DIR / "_packs.json"
 PFP_DIR = ROOT / "assets" / "pfps"
 
@@ -313,6 +315,7 @@ def load_legacy_order():
     data, raw = read_json(LEGACY_FILE)
     return (data if isinstance(data, list) else []), raw
 
+
 def load_created_order():
     if not CREATED_FILE.exists():
         return [], None
@@ -387,6 +390,7 @@ def read_level(file_name, rank, legacy):
             data, raw = None, None
     return {"rank": rank, "file": file_name, "data": data, "raw": raw, "legacy": legacy}
 
+
 def read_created_only(file_name):
     level = read_level(file_name, None, False)
     level["created_only"] = True
@@ -413,6 +417,7 @@ def load_levels(order=None, include_legacy=False):
 
 def save_level(level):
     write_json(DATA_DIR / (level["file"] + ".json"), level["data"], like=level["raw"])
+
 
 def rank_text(level):
     if level["rank"]:
@@ -476,7 +481,6 @@ def move_to_legacy(files):
     write_json(LIST_FILE, [f for f in order if f not in set(files)], like=order_raw)
 
 
-
 def remove_level_files(files):
     """Deletes levels everywhere: ranked list, legacy list, packs and disk.
     Returns (number of packs changed, names of deleted packs)."""
@@ -521,7 +525,6 @@ def remove_level_files(files):
     return packs_changed, packs_deleted
 
 
-
 def unlink_from_list(target, files):
     """Takes levels off ONE list only. The level files and records stay."""
     files = set(files)
@@ -529,8 +532,7 @@ def unlink_from_list(target, files):
     write_json(target_file(target), [f for f in order if f not in files], like=raw)
 
     if target == "ranked":
-        result = strip_from_packs(files)
-        return result
+        return strip_from_packs(files)
 
     return 0, []
 
@@ -665,6 +667,115 @@ def pick_level(levels, title="Select a level", require_data=False):
             return shown[int(answer) - 1]
 
 
+def changelog_file_for(target="ranked"):
+    return CREATED_CHANGELOG_FILE if target == "created" else CHANGELOG_FILE
+
+
+def load_changelog(target="ranked"):
+    path = changelog_file_for(target)
+    if not path.exists():
+        return [], None
+    data, raw = read_json(path)
+    return (data if isinstance(data, list) else []), raw
+
+
+def neighbor_names(ordered_files, index):
+    """Given the 0-based index of the placed/moved level in ordered_files,
+    return (above_name, below_name) for its immediate neighbors."""
+    above_name = None
+    below_name = None
+
+    if index - 1 >= 0:
+        lv_above = read_level(ordered_files[index - 1], index, False)
+        above_name = level_name(lv_above)
+
+    if index + 1 < len(ordered_files):
+        lv_below = read_level(ordered_files[index + 1], index + 2, False)
+        below_name = level_name(lv_below)
+
+    return above_name, below_name
+
+
+def format_neighbor_clause(above, below):
+    if above and below:
+        return "above {} and below {}".format(above, below)
+    if above:
+        return "above {}".format(above)
+    if below:
+        return "below {}".format(below)
+    return ""
+
+
+def build_changelog_message(event_type, level_title, old_rank=None, new_rank=None,
+                            above=None, below=None, direction=None):
+    neighbors = format_neighbor_clause(above, below)
+
+    if event_type == "placed":
+        if neighbors:
+            return "{} has been placed at #{}, {}.".format(level_title, new_rank, neighbors)
+        return "{} has been placed at #{}.".format(level_title, new_rank)
+
+    if event_type == "moved":
+        verb = direction or ("raised" if (new_rank or 0) < (old_rank or 0) else "lowered")
+        if neighbors:
+            return "{} has been {} from #{} to #{}, {}.".format(
+                level_title, verb, old_rank, new_rank, neighbors
+            )
+        return "{} has been {} from #{} to #{}.".format(
+            level_title, verb, old_rank, new_rank
+        )
+
+    if event_type == "removed":
+        return "{} has been removed from the list.".format(level_title)
+
+    if event_type == "legacy":
+        return "{} has been moved to the legacy list.".format(level_title)
+
+    return level_title
+
+
+def prompt_and_log_changelog(target, event_type, level_title, file_slug="",
+                             old_rank=None, new_rank=None, above=None,
+                             below=None, direction=None):
+    today = datetime.date.today()
+    date_str = "{}/{}/{}".format(today.day, today.month, today.year)
+    message = build_changelog_message(
+        event_type=event_type,
+        level_title=level_title,
+        old_rank=old_rank,
+        new_rank=new_rank,
+        above=above,
+        below=below,
+        direction=direction,
+    )
+
+    print()
+    print("  Changelog preview ({}):".format(
+        "Created list" if target == "created" else "Main list"
+    ))
+    print("    " + message)
+    if not confirm("Log this to the changelog?", default=True):
+        print("  Skipped changelog entry.")
+        return
+
+    entries, raw = load_changelog(target)
+    entries.append({
+        "date": date_str,
+        "type": event_type,
+        "level": level_title,
+        "file": file_slug,
+        "old_rank": old_rank,
+        "new_rank": new_rank,
+        "direction": direction,
+        "above": above,
+        "below": below,
+        "message": message,
+    })
+    target_path = changelog_file_for(target)
+    write_json(target_path, entries, like=raw)
+    print("  Logged to {}.".format(target_path.name))
+
+
 # ===============================================================
 #  METADATA INPUT HELPERS (rating, nlw, gddl, created_at)
 # ===============================================================
@@ -695,7 +806,7 @@ def prompt_nlw(levels, current=None):
                 default_idx = idx
                 break
         else:
-            default_idx = len(known)  # custom tier
+            default_idx = len(known)
 
     picked = choose("NLW tier", options, default=default_idx)
     if picked < len(known):
@@ -719,7 +830,6 @@ def parse_gddl_value(raw_text):
     if not text or text.lower() in ("none", "null", "n/a", "-"):
         return None
 
-    # Support legacy strings like "Tier 23 | 22.52" if pasted or defaulted
     m = re.match(r"^tier\s*\d+\s*\|\s*([+-]?\d+(?:\.\d+)?)$", text, re.IGNORECASE)
     if m:
         val = float(m.group(1))
@@ -813,8 +923,8 @@ def add_level(target="ranked"):
     created = target == "created"
     heading("ADD A LEVEL TO THE CREATED LIST" if created else "ADD A LEVEL")
     order, order_raw = target_order(target)
-    levels = load_levels(include_legacy=True)   # every level on the site
-    target_levels = load_levels(order)          # only the list we add to
+    levels = load_levels(include_legacy=True)
+    target_levels = load_levels(order)
     players = known_players(levels)
     steps = 14 if created else 13
     counter = iter(range(1, steps + 1))
@@ -1007,6 +1117,16 @@ def add_level(target="ranked"):
         write_json(level_path, new_level)
         order.insert(position - 1, file_name)
         write_json(target_file(target), order, like=order_raw)
+        above_name, below_name = neighbor_names(order, position - 1)
+        prompt_and_log_changelog(
+            target,
+            "placed",
+            name,
+            file_slug=file_name,
+            new_rank=position,
+            above=above_name,
+            below=below_name,
+        )
     except OSError as error:
         if level_path.exists() and file_name not in order:
             level_path.unlink()
@@ -1111,7 +1231,7 @@ def edit_level():
     print("-" * 62)
     print("  Rating:     " + (str(updated_data.get("rating")) or "(none)"))
     print("  NLW:        " + (str(updated_data.get("nlw")) or "(none)"))
-    print("  GDDL:       " + (str(updated_data.get("gddl")) or "(none)"))
+    print("  GDDL:       " + (str(updated_data.get("gddl")) if updated_data.get("gddl") is not None else "(none)"))
     print("  Created At: " + (str(updated_data.get("created_at")) or "(none)"))
     print()
     if not confirm("Save changes to data/{}.json?".format(level["file"])):
@@ -1130,7 +1250,7 @@ def edit_level():
 def remove_level(target="ranked"):
     created = target == "created"
     heading("REMOVE A LEVEL FROM THE CREATED LIST" if created else "REMOVE A LEVEL")
-    order, order_raw = target_order(target)
+    order, _ = target_order(target)
     levels = load_levels(order)
     if not levels:
         print("  The list is empty - there is nothing to remove.")
@@ -1163,6 +1283,13 @@ def remove_level(target="ranked"):
             raise Cancelled()
         try:
             unlink_from_list(target, {level["file"]})
+            prompt_and_log_changelog(
+                target,
+                "removed",
+                level_name(level),
+                file_slug=level["file"],
+                old_rank=level["rank"],
+            )
         except OSError as error:
             print("\n  ! Could not save: {}".format(error))
             print("  Is one of the files open in another program?")
@@ -1194,8 +1321,16 @@ def remove_level(target="ranked"):
         check=lambda s: None if s.strip() == token
         else "That doesn't match {}. Try again, or type cancel.".format(token))
 
+    original_len = len(order)
     try:
         packs_changed, packs_deleted = remove_level_files({level["file"]})
+        prompt_and_log_changelog(
+            target,
+            "removed",
+            level_name(level),
+            file_slug=level["file"],
+            old_rank=level["rank"],
+        )
     except OSError as error:
         print("\n  ! Could not remove it: {}".format(error))
         print("  Is one of the files open in another program?")
@@ -1203,7 +1338,7 @@ def remove_level(target="ranked"):
 
     print()
     print("  Done! {} was removed.".format(level_label(level)))
-    if level["rank"] < len(order):
+    if level["rank"] and level["rank"] < original_len:
         print("  Every level below it moved up one rank, so points changed a little.")
     if packs_changed:
         print("  Removed from {} pack(s).".format(packs_changed))
@@ -1251,9 +1386,10 @@ def move_level(target="ranked"):
     steps = abs(new_rank - old_rank)
     raised = new_rank < old_rank
 
-    others = [lv for lv in levels if lv is not level]
-    above = others[new_rank - 2] if new_rank >= 2 else None
-    below = others[new_rank - 1] if new_rank <= len(others) else None
+    preview_order = list(order)
+    preview_order.pop(old_rank - 1)
+    preview_order.insert(new_rank - 1, level["file"])
+    preview_above_name, preview_below_name = neighbor_names(preview_order, new_rank - 1)
 
     print()
     print("-" * 62)
@@ -1270,10 +1406,10 @@ def move_level(target="ranked"):
               .format(old_rank + 1, new_rank))
     print("  Points:    {} -> {}".format(points_for(old_rank, total),
                                          points_for(new_rank, total)))
-    if above:
-        print("  New spot:  right below  " + level_name(above))
-    if below:
-        print("             right above  " + level_name(below))
+    if preview_above_name:
+        print("  New spot:  right below  " + preview_above_name)
+    if preview_below_name:
+        print("             right above  " + preview_below_name)
     print("-" * 62)
     print("  The other levels' points change a little too, so the leaderboard will shift.")
     print()
@@ -1284,6 +1420,18 @@ def move_level(target="ranked"):
         order.pop(old_rank - 1)
         order.insert(new_rank - 1, level["file"])
         write_json(target_file(target), order, like=order_raw)
+        above_name, below_name = neighbor_names(order, new_rank - 1)
+        prompt_and_log_changelog(
+            target,
+            "moved",
+            level_name(level),
+            file_slug=level["file"],
+            old_rank=old_rank,
+            new_rank=new_rank,
+            above=above_name,
+            below=below_name,
+            direction="raised" if raised else "lowered",
+        )
     except OSError as error:
         print("\n  ! Could not save: {}".format(error))
         print("  Nothing was changed. Is the file open in another program?")
@@ -1321,7 +1469,6 @@ def add_existing_to_created():
             "2/4  Level creators",
             hint="Separate names with commas. Include the publisher if they helped make it."))
 
-    
     current = data.get("rating")
 
     if current in RATINGS:
@@ -1333,8 +1480,7 @@ def add_existing_to_created():
             "3/4  Level rating (in-game)",
             RATINGS,
             default=RATINGS.index("Unrated")
-    )]
-
+        )]
 
     total = len(created_order)
     print()
@@ -1365,6 +1511,16 @@ def add_existing_to_created():
     try:
         save_level(level)
         write_json(CREATED_FILE, created_order, like=created_raw)
+        above_name, below_name = neighbor_names(created_order, position - 1)
+        prompt_and_log_changelog(
+            "created",
+            "placed",
+            level_name(level),
+            file_slug=level["file"],
+            new_rank=position,
+            above=above_name,
+            below=below_name,
+        )
     except OSError as error:
         print("\n  ! Could not save: {}".format(error))
         print("  Is a file open in another program?")
@@ -1515,6 +1671,29 @@ def add_record():
     print("  Done! {}'s record was added to {}.".format(user, data["name"]))
 
 
+def match_level_for_bulk(name, levels):
+    token = name.strip().lower()
+    if not token:
+        return []
+
+    exact = [
+        lv for lv in levels
+        if token in (
+            str(lv["data"].get("name", "")).lower(),
+            lv["file"].lower(),
+            str(lv["data"].get("id", "")).lower(),
+        )
+    ]
+    if exact:
+        return exact
+
+    return [
+        lv for lv in levels
+        if token in str(lv["data"].get("name", "")).lower()
+        or token in lv["file"].lower()
+    ]
+
+
 def bulk_add_records():
     heading("BULK ADD RECORDS")
 
@@ -1559,14 +1738,7 @@ def bulk_add_records():
             if not name:
                 continue
 
-            matches = [
-                lv for lv in levels
-                if name.lower() in (
-                    str(lv["data"].get("name", "")).lower(),
-                    lv["file"].lower(),
-                    str(lv["data"].get("id", "")).lower()
-                )
-            ]
+            matches = match_level_for_bulk(name, levels)
 
             if len(matches) == 1:
                 selected[matches[0]["file"]] = matches[0]
@@ -2300,6 +2472,14 @@ def ban_player():
     try:
         if to_legacy:
             move_to_legacy(lv["file"] for lv in to_legacy)
+            for lv in to_legacy:
+                prompt_and_log_changelog(
+                    "ranked",
+                    "legacy",
+                    level_name(lv),
+                    file_slug=lv["file"],
+                    old_rank=lv["rank"],
+                )
         key = find_key(players, name)
         if key is None:
             key = name
@@ -2315,7 +2495,6 @@ def ban_player():
     print("  Done! {} is now banned (hidden).".format(name))
     if to_legacy:
         print("  {} level(s) moved to legacy.".format(len(to_legacy)))
-
         refresh_packs()
 
 
@@ -2361,7 +2540,7 @@ def unban_player():
 def full_remove():
     heading("FULLY REMOVE A PLAYER")
     players, raw = load_players()
-    order, order_raw = load_order()
+    order, _ = load_order()
     levels = load_levels(order, include_legacy=True)
     names = known_names(players, levels)
     if not names:
