@@ -214,5 +214,17 @@
         "above": null,
         "below": "Life Spirits",
         "message": "Rozerday has been placed at #40, below Life Spirits."
+    },
+    {
+        "date": "8/12/2026",
+        "type": "removed",
+        "level": "Misfortune",
+        "file": "misfortune",
+        "old_rank": 3,
+        "new_rank": null,
+        "direction": null,
+        "above": null,
+        "below": null,
+        "message": "Misfortune has been removed from the list."
     }
 ]
